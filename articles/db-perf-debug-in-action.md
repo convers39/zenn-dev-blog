@@ -353,9 +353,158 @@ ALTER TABLE table_name RESET (
 
 この2つの懸念点を解消してくれたのは、`auto_explain`との拡張でした。これも[公式のモジュール](https://www.postgresql.jp/document/14/html/auto-explain.html)となります。目的も今回の調整とピッタリで、「自動的に遅い文の実行計画をログ記録する手段」となっています。最適化されていないクエリーを追跡するのに特に有用です。
 
-## 実行プラン
+ただこの拡張を有効にする時に一つ注意点があります。Cloud SQLとかでフラグを追加すれば（[参考](https://www.kylehailey.com/post/auto_explain-on-google-cloud-sql-gcp)）簡単にできる、と思いがちですが、この拡張の有効化ははDBの再起動が必要になります（[公式ドキュメント](https://cloud.google.com/sql/docs/postgres/flags)）。つまりダウンタイムが発生するのです[^db-downtime]。
 
-## 3つの対策
+そのため、グローバルに有効化するにはメンテナンスタイムを取る必要があるので、今回はその迂回策として、セッションのみに有効することにしました。
+
+項目設定の説明は割愛しますが、最終的に調整したものは以下となります。
+
+```sql
+LOAD 'auto_explain';
+-- 10分以上をログに出す
+SET auto_explain.log_min_duration = 60000;
+-- ANALYZEオプション有効にして実行時間と統計情報を表示
+SET auto_explain.log_analyze = true;
+-- BUFFERSオプション有効にして、ブロックヒット数などを表示
+SET auto_explain.log_buffers = true;
+-- スタートアップ時間や各ノードの所要時間を表示
+SET auto_explain.log_timing = true;
+-- VERBOSEオプション有効にして、詳細の計画ツリーなどを表示
+SET auto_explain.log_verbose = true;
+SET auto_explain.log_format = 'json';
+SET auto_explain.log_nested_statements = true;
+```
+
+### 実行中のステータス監視
+
+本番以外の環境では全く再現しないので、ここの考えとしては、本番で再現したら、長時間実行中にアクティビティのデータを取得することです。
+
+より具体的に言えば、一つスクリプトを作り、監視用のSQLを定期実行することで下記の情報を記録することです。
+- pg_stat_activityメタデータの確認
+    - 確認するポイントとして、wait_event_typeとwait_eventで時間がかかっている原因を調査する
+    - 下記のクエリーの実行自体をスクリプトに組んで、bastion hostからcron_jobの形で実行するようにする
+    - 実行した結果のログはbastion hostに保存される
+- pg_stat_user_tablesからtuple数の変更確認（[参考](https://lets.postgresql.jp/documents/technical/statistics/3)）
+  - メトリックス上予想以上の変動があったため、変換が実行される前と、実行された最後に行う
+    - メトリックスinsightsには一応見れるので不要でもあり
+
+```sql
+SELECT
+    now() as capture_time, -- Add capture time directly in query output
+    pid,
+    usename,
+    application_name,
+    client_addr,
+    backend_start,
+    state,
+    wait_event_type,
+    wait_event,
+    query_start,
+    state_change,
+    substring(query for 200) as query_snippet, -- Limit query length in log
+    backend_type
+FROM pg_stat_activity
+WHERE state <> 'idle'        -- Exclude idle connections
+  AND pid <> pg_backend_pid() -- Exclude this script's own connection
+ORDER BY query_start;
+
+-- 簡易版 wait_eventのみ確認する
+SELECT pid, wait_event_type, wait_event FROM pg_stat_activity WHERE wait_event is NOT NULL;
+```
+
+クエリーが止まっている時に実行し、`state`, `wait_event_type`, and `wait_event`を見る.
+wait_eventが`Lock`の場合は、wait_event_typeの値が重要（[参考](https://www.postgresql.jp/docs/14/monitoring-stats.html#WAIT-EVENT-TABLE)）:
+
+```sql
+SELECT
+    now() as capture_time, -- Add capture time directly in query output
+    locktype,
+    relation::regclass,     -- Show table name if applicable
+    page,                   -- Page number (if page lock)
+    tuple,                  -- Tuple number (if tuple lock)
+    virtualtransaction,
+    pid,                    -- Process ID holding or waiting for the lock
+    mode,                   -- Type of lock
+    granted                 -- False indicates waiting
+FROM pg_locks
+WHERE NOT granted;          -- Only show processes WAITING for locks
+```
+
+- Lock: ロックを待っている、この場合は次のクエリーで確認する
+- LWLock: 軽量ロックを待機中（Postgres内部メカニズム）。内部構造（例: バッファマッピング、WAL挿入）に競合がある可能性を示します。
+- IO: ディスクI/Oを待機中（DataFileRead、WALWriteなど）。メモリ不足によりディスクからの読み取りが発生している、またはストレージが遅い可能性があります。
+- Client: クライアントへデータ送信を待機中。実行中に停止する可能性は低いが、ネットワーク経路が飽和しているか、クライアントがデータを読み込んでいない可能性があります。
+- CPU: プロセスがCPUを消費中（stateが'active'で、wait_eventがnullまたはそれほど示唆的でない場合）。非効率なプランが原因でアクティブに動作している可能性を示します。
+
+と色々な可能性がありますが、あくまでも「Lock起因の長時間実行がある」との仮説を検証するためにこれらをやっているのです。
+
+最後はtupleの数の変更確認のクエリーとなります。
+
+```sql
+-- tuples変更確認
+SELECT
+    schemaname,
+    relname,
+    n_live_tup,
+    n_dead_tup,
+    n_live_tup + n_dead_tup AS total_tup,
+    last_vacuum,
+    last_autovacuum,
+    last_analyze,
+    last_autoanalyze
+FROM pg_stat_user_tables
+ORDER BY total_tup DESC;
+```
+
+これらのクエリーを用意して、一つのスクリプトで一定の間隔で実行するようにしていました。
+
+## 再チャレンジの結果
+
+まず統計データとステータス監視についてですが、実際に本番で問題を再現した際に、上記のクエリーのスクリプトを回してログは取れましたが、`wait_event`がnullのままになっていて（もしくは別のクエリーで一瞬記録が見えたりする）、今回の長時間実行は、Lockを待っているわけではありませんでした。
+
+ただ、一つ大きな進展として、`auto_explain`モジュールによって、実行プランはちゃんと取れました。その長時間実行のプランを、再現できない開発環境に作られたDBのプラント比較してみました。それでわかったこととして
+
+![](https://storage.googleapis.com/zenn-user-upload/37387b08687e-20250609.png)
+
+- 本番の実行時間は`2707151.330 ms`約45minかかっていました
+- 本番では見積もりの行(plan rows)と実際の行(actual rows)に大きな差がある（1 vs 3000弱とか複数のジョインでみられている）
+  - 実行プランは、上記の見積もりのミスによりネストループを選択している
+  - ネストループは、ジョインする元テーブルAを一行毎にループして、それに対してジョイン先のテーブルBで対象を探すから、元テーブルのデータが多いと非常に非効率になる
+  - 時間複雑度が単純計算でO(N*M)になる、ジョイン先でindex scanの場合はO(N * log M)
+- share hitsが24億、つまりデータをメモリーにロードしているが何度も何度もそれをみている
+  - これもネストループの問題で、1つのジョインでテーブルAの行数*Bの行数の比較が必要なので
+  - 860万の`rows removed by join filter`との数が出ている -> tableA 3000 * tableB 3000 = 9,000,000との概算ができる
+
+Devのdump DBでは
+- 実行時間は84ms（チューニング済みの状態）
+- 見積もりは割と正確（plan 3081 vs actual 2938）
+  - 実行プランは上記の正確な見積もりより、ハッシュジョインを採用している
+  - ハッシュジョインは、ジョインする元テーブルAのデータをハッシュテーブルに作り、ジョイン先テーブルBをループして（プランではseq scan）ハッシュテーブルからジョイン対象を見つける
+  - 時間複雑度度がO(N + M) （今のデータ量はtempfileなし、disk scanもないのでメモリーだけいける）
+- share hitsが724で健康的
+
+シンプルに言うと、間違った見積もりにより、間違ったプランを選択肢、非効率な実行になってしまったのがわかりました。それでやりたいことも明確になっていて、とにかく開発環境に作られたダンプDBの状態にもっていきたい（正しい見積もりしてハッシュジョインを利用する）ことです。
+
+## 対策
+
+プランでわかったことは、統計データの問題で非効率的な結合を行ったのが原因だとわかります。そのため、解決の考えも割とわかりやすいと思います
+
+- データ変換処理の開始時に、テーブル群Bに対してANALYZEを実行することで統計データを最新に更新すると、適切な見積もり行数になる
+- ジョインのアルゴリズムがハズレになっているので、そちらをヒントなりなんなりで制御できると、ネストループからハッシュジョインに切り替えることができる
+
+基本的に、DBのプランナー・オプティマイザーの決定に対して人為的に制御することがあまりお勧めできないので、間接的に、正確な統計データを用いて適切なプランを作ってもらう、というのが筋になると思います。ただ今回のケースは何方かと言えば、データ形式やデータ量と、処理の流れが決まっているものなので、後者を選択肢に入れても影響範囲が限定的になっています。
+
+### ANALYZEで統計データ更新案
+
+[ 公式ドキュメント ](https://www.postgresql.jp/document/14/html/sql-analyze.html)にも記載がありますが、
+
+> ANALYZEはデータベース内のテーブルの内容に関する統計情報を収集し、その結果をpg_statisticシステムカタログに保存します。 問い合わせプランナが最も効率の良い問い合わせの実行計画を決定する際、この統計情報が使用されます。
+
+### ジョインアルゴリズム制約案
+
+[こちらのように](https://www.postgresql.jp/document/14/html/runtime-config-query.html)、ポスグレには様々な実行時のパラメーター調整ができます。そのなかで、プランナの判断を上書きするパラメーターも存在し、今回の例で言えば、`enable_nestloop`のフラグを、`on->off`にすることで目的は達成できます。なお、`mergejoin`は基本ソート前提なので、それを活用するためにはジョインキーのインデックス化が必要になりますが、今回の事例にはその条件が揃っていなく、ソートのコストが明らかにハッシュテーブルを作るより高いので、プランナーにとっては`hashjoin`一択になるのです。
+
+
 
 ## 結論とまとめ
 
@@ -364,3 +513,4 @@ ALTER TABLE table_name RESET (
 [^XID値]: [ソース](https://github.com/postgres/postgres/blob/REL_14_17/src/include/access/transam.h#L31-L35)、[こちらの記事](https://www.alibabacloud.com/blog/599059)にも参考。
 [^xid-freezing]: 厳密にいえば、TRX_AとかのIDではなく、データベースまたはテーブルの`frozendxid`を参照しています。`pg_database.datfronzenid`と`pg_class.relfrozenid`になります。
 [^autovacuum-setting]: こちらのSQL文でautovacuumに関連する大域の設定詳細を確認することが可能: `select name, setting,unit from pg_settings where name like '%autovacuum%';`
+[^db-downtime]: こちらのSQL分で再起動が必要なパラメータを一覧取得可能：`SELECT name FROM pg_settings WHERE context='postmaster'`。[こちら](https://pgpedia.info/hacks/administration/list-postgresql-configurations-which-require-a-server-restart.html)にも参考 。
