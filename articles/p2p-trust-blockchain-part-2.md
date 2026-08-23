@@ -30,7 +30,7 @@ Blockchainにもデータを記録できますが、BitTorrentのように大き
 
 後編では、問題が`Discovery`から`Trust`へ変わっていく過程を追います。一般的なブロックチェーンの構造については、以前書いた[今更のブロックチェーン入門](https://zenn.dev/optimind/articles/blockchain-basics)も参照してください。今回はBitTorrentとの接続点、つまり「中央管理者なしで何を信じるのか」に絞ります。
 
-探索とダウンロードの流れから読みたい場合は、[前編：ハッシュ一つからファイルを見つけるまで](https://zenn.dev/optimind/articles/p2p-bittorrent-magnet-dht-part-1)からどうぞ。
+探索とダウンロードの流れから読みたい場合は、[前編：ハッシュ一つからファイルを見つけるまで](https://zenn.dev/convers39/articles/p2p-bittorrent-magnet-dht-part-1)からどうぞ。
 
 ## 先に全体像
 

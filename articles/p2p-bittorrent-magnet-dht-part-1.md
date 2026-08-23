@@ -302,7 +302,7 @@ DHTによってTrackerへの依存を減らせても、通信するPeer同士は
 
 後編では、この問いをハッシュ、デジタル署名、Blockchain、PoW、PoSの順に追いかけます。
 
-続きは[後編：中央管理者なしで何を信じるのか](https://zenn.dev/optimind/articles/p2p-trust-blockchain-part-2)で扱います。
+続きは[後編：中央管理者なしで何を信じるのか](https://zenn.dev/convers39/articles/p2p-trust-blockchain-part-2)で扱います。
 
 [^bittorrent-v2]: この記事では基本的な流れを追いやすくするため、主にBitTorrent v1を基準に説明します。本文で扱う`btih`形式のMagnet Link、SHA-1の`info_hash`、pieceのハッシュ一覧はv1の仕組みです。より新しいv2（[BEP 52](https://www.bittorrent.org/beps/bep_0052.html)）では、SHA-256、Merkle Tree、`file tree`などが導入されていますが、v1を完全に置き換えたわけではなく、両方に対応するhybrid torrentも定義されています。
 
