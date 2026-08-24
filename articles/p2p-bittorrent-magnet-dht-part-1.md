@@ -1,5 +1,5 @@
 ---
-title: "P2Pとマグネットリンクの仕組みを学ぶ（前編）―ハッシュ一つからファイルを見つけるまで"
+title: "分散システムの探索（前編）― Magnet Linkからファイルが見つかるまで"
 emoji: "🧲"
 type: "tech"
 topics: ["p2p", "bittorrent", "dht", "network"]

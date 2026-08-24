@@ -1,5 +1,5 @@
 ---
-title: "P2Pとマグネットリンクの仕組みを学ぶ（後編）―中央管理者なしで何を信じるのか"
+title: "分散システムの合意（後編）― Hashから同じ履歴に収束するまで"
 emoji: "🔗"
 type: "tech"
 topics: ["p2p", "blockchain", "bitcoin", "consensus"]
