@@ -146,6 +146,14 @@ RMTが増えても、必ずインフレになるわけではありません。D�
 
 PoE 2ではDivine Orbがドロップすると通貨が増え（Faucet）、クラフトで消費すると減ります（Sink）。既存のDを売買するだけの業者と、販売用に大量のアカウントで周回する業者とでは、この収支への影響が違います。
 
+Diablo IIには、少し変わったSinkがあります。かつて、プレイヤーの間でGoldの代わりに「ヨルダンの石」（Stone of Jordan、通称SoJ）という指輪が通貨として使われていました。いわゆる[商品貨幣（Commodity Money）](https://www.cambridge.org/core/books/abs/invisible-hand-in-virtual-worlds/origins-of-money-in-diablo-ii/A6A01F22C3C213567FBD51D8294F2B7B)です。
+
+その後、Blizzardは[一定数のSoJをNPCに売ると、ウーバーディアブロが出現する仕組み](https://news.blizzard.com/ja-jp/article/23788293/ii-2-4)を導入しました。ほかのプレイヤーに売れば持ち主が変わるだけの指輪が、ボスに挑みたいプレイヤーの手で市場から消えていきます。
+
+Diablo IIでプレイヤーが作り上げた物々交換の経済を、GGGは初代PoEで意図的に再現しました。[Goldを採用せず、クラフトで消費するオーブを取引にも使えるようにした](https://gaming.hwupgrade.it/articoli/videogames/3525/path-of-exile-dalla-prospettiva-degli-sviluppatori_2.html)のです。
+
+**装備を買えば、オーブは売り手に渡る。自分で作れば、オーブは消える。**
+
 では、今リーグをやめるAさんが、倉庫に眠っていたDをBさんに現金で売り、Bさんが早速クラフト素材を買ったらどうでしょう。
 
 **Dの総量が変わらなくても、使われるDは増えます。** 素材に限らず、入場券や装備にも買い注文が増え、供給が追いつかない状態が続けば、D建ての物価は上がり得ます。
